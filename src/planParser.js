@@ -60,11 +60,13 @@ function paragraphs(xml) {
   while ((m = re.exec(xml))) {
     const body = m[1] || ''
     let text = ''
-    const runRe = /<w:t(?:\s[^>]*)?>([\s\S]*?)<\/w:t>|<w:tab\/>|<w:br\/>/g
+    // Перенос строки внутри абзаца (Shift+Enter) делит абзац на отдельные строки:
+    // после него в плане часто начинается следующее мероприятие.
+    const runRe = /<w:t(?:\s[^>]*)?>([\s\S]*?)<\/w:t>|<w:tab\/>|<w:br(?:\s[^>]*)?\/>|<w:cr\/>/g
     let r
-    while ((r = runRe.exec(body))) text += r[1] !== undefined ? decodeXml(r[1]) : ' '
+    while ((r = runRe.exec(body))) text += r[1] !== undefined ? decodeXml(r[1]) : r[0] === '<w:tab/>' ? ' ' : '\n'
     const highlighted = /<w:highlight\s/.test(body) || /<w:shd[^>]*w:fill="(?!auto|FFFFFF)[0-9A-F]{6}"/i.test(body)
-    result.push({ text: text.replace(/\s+/g, ' ').trim(), highlighted })
+    for (const line of text.split('\n')) result.push({ text: line.replace(/\s+/g, ' ').trim(), highlighted })
   }
   return result
 }
@@ -87,7 +89,10 @@ const addDays = (d, n) => new Date(d.getFullYear(), d.getMonth(), d.getDate() + 
 
 // ---------- время ----------
 
-const TIME_LINE = /^(\d{1,2}[:.]\d{2}(?:\s*[-–—,;]\s*\d{1,2}[:.]\d{2})*)\s*(\([^)]*\))?\s*(.*)$/
+// Время в начале строки (не часть даты вроде 28.11.2026), затем место в скобках —
+// возможно, без открывающей скобки: «12:00 музей-заповедник им. Е.Д.Фелицына)».
+const TIME_LINE = /^(\d{1,2}[:.]\d{2}(?:\s*[-–—,;]\s*\d{1,2}[:.]\d{2})*)(?![.:]?\d)\s*(\([^)]*\)|[^«»()]*\))?\s*(.*)$/
+const validTime = t => [...t.matchAll(/(\d{1,2}):(\d{2})/g)].every(([, h, mm]) => Number(h) < 24 && Number(mm) < 60)
 
 export function normalizeTime(raw) {
   return raw
@@ -146,8 +151,10 @@ export function extractPlan(xml) {
       for (const p of cell) {
         if (!p.text) continue
         const m = p.text.match(TIME_LINE)
-        if (m && (m[2] || !m[3])) {
-          current = { time: normalizeTime(m[1]), lines: [], highlighted: p.highlighted }
+        // Начало мероприятия: после времени место, пусто или сразу название в «…».
+        if (m && validTime(normalizeTime(m[1])) && (m[2] || !m[3] || m[3].startsWith('«'))) {
+          current = { time: normalizeTime(m[1]), lines: [], highlighted: p.highlighted, notes: [] }
+          if (m[2] && !m[2].startsWith('(')) current.notes.push('В плане у места нет открывающей скобки — проверьте соседние строки')
           day.events.push(current)
           if (m[3]) current.lines.push(m[3])
         } else if (current) {
@@ -268,8 +275,32 @@ function quotedSegments(s) {
   return segs
 }
 
+const CONTEXT_BEFORE = /(рамках|фестивал\S*|проект\S*|программ\S*|цикл\S*|конкурс\S*)\s*$/i
+
 const cleanRest = s =>
-  s.replace(/^[\s.,:;»"–—-]+/, '').replace(/[\s.,;]+$/, '').replace(/\s{2,}/g, ' ').trim()
+  s
+    .replace(/^[\s.,:;»"–—-]+/, '')
+    .replace(/[\s.,;]+$/, '')
+    .replace(/\s{2,}/g, ' ')
+    .replace(/\s+([.,;:!?])/g, '$1')
+    .trim()
+
+// Известные названия, оставшиеся в описании («в рамках фестиваля «Гео+музей»»),
+// пишем так же, как в листе.
+function normalizeQuoted(s, index) {
+  let out = s
+  for (const seg of quotedSegments(s).reverse()) {
+    const known = knownKey(seg.text, index)
+    if (!known || !known.exact) continue
+    let form = index.byTitle.get(known.key)[0].title.trim()
+    if (form.includes('@')) continue
+    if (!form.includes('«')) form = `«${form}»`
+    out = out.slice(0, seg.start) + form + out.slice(seg.end)
+  }
+  return out
+}
+
+const TIME_INSIDE = /(^|[^\d.:])\d{1,2}[:.]\d{2}(?![.:]?\d)/
 const capitalize = s => (s ? s[0].toUpperCase() + s.slice(1) : s)
 
 function similarity(a, b) {
@@ -303,7 +334,10 @@ function resolveTitle(text, index) {
     }
   }
   // 2. Известное название в кавычках (в начале или внутри: «Игра-стратегия по выставке «…»»).
-  for (const seg of segs) {
+  //    Кроме не первых кавычек после «в рамках фестиваля / проекта / …»: это ссылка
+  //    на цикл, а не название («Лекция «…» в рамках фестиваля «ГЕО+Музей»»).
+  for (const [i, seg] of segs.entries()) {
+    if (i > 0 && CONTEXT_BEFORE.test(text.slice(0, seg.start))) continue
     const known = knownKey(seg.text, index)
     if (known) return { ...known, planTitle: seg.text, rest: text.slice(0, seg.start) + ' ' + text.slice(seg.end) }
   }
@@ -338,8 +372,12 @@ export function convertEvent(date, ev, index) {
   const flags = []
   const { base: text, age } = splitAge(ev.text)
   const t = resolveTitle(text, index)
-  const rest = capitalize(cleanRest(t.rest))
+  const rest = capitalize(cleanRest(normalizeQuoted(t.rest, index)))
   let title, subtitle
+  for (const n of ev.notes || []) flags.push({ level: 'warn', text: n })
+  if (TIME_INSIDE.test(rest)) {
+    flags.push({ level: 'warn', text: 'В описании есть время — возможно, склеились два мероприятия' })
+  }
 
   if (t.key) {
     const rows = rowsFor(index, t.key, ev.time)
@@ -403,6 +441,18 @@ export function convertPlan(plan, sheetRows) {
     const converted = day.events.map((ev, i) => ({ ...convertEvent(day.date, ev, index), order: i }))
     converted.sort((a, b) => firstMinutes(a.time) - firstMinutes(b.time) || a.order - b.order)
     events.push(...converted)
+  }
+  // Одно и то же новое мероприятие на неделе пишем одинаково
+  // («Зимушка-зима» и «Зимушка -зима»): берём форму первого появления.
+  const firstForm = new Map()
+  for (const e of events) {
+    const k = textKey(e.title)
+    const first = firstForm.get(k)
+    if (!first) firstForm.set(k, e)
+    else if (first.title !== e.title) {
+      e.flags.push({ level: 'info', text: `Название как ${first.dateISO.slice(0, 5)}; в плане: ${e.title}` })
+      e.title = first.title
+    }
   }
   return events.map(({ order, ...e }) => e)
 }
