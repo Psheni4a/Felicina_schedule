@@ -82,6 +82,7 @@ li > p:nth-child(1) {
 li > p:nth-child(2) {
   padding-right: 20px;
   min-width: 8.1em;
+  max-width: min-content;
   line-height: 1.4;
 }
 li > div {
