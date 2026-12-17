@@ -53,7 +53,7 @@ function decodeXml(s) {
     .replace(/&amp;/g, '&')
 }
 
-function paragraphs(xml) {
+function paragraphs(xml, preserveSpaces = false) {
   const result = []
   const re = /<w:p(?:\s[^>]*)?\/>|<w:p(?:\s[^>]*)?>([\s\S]*?)<\/w:p>/g
   let m
@@ -66,14 +66,14 @@ function paragraphs(xml) {
     let r
     while ((r = runRe.exec(body))) text += r[1] !== undefined ? decodeXml(r[1]) : r[0] === '<w:tab/>' ? ' ' : '\n'
     const highlighted = /<w:highlight\s/.test(body) || /<w:shd[^>]*w:fill="(?!auto|FFFFFF)[0-9A-F]{6}"/i.test(body)
-    for (const line of text.split('\n')) result.push({ text: line.replace(/\s+/g, ' ').trim(), highlighted })
+    for (const line of text.split('\n')) result.push({ text: preserveSpaces ? line : line.replace(/\s+/g, ' ').trim(), highlighted })
   }
   return result
 }
 
-function rowsOf(tableXml) {
+export function rowsOf(tableXml, preserveSpaces = false) {
   return [...tableXml.matchAll(/<w:tr(?:\s[^>]*)?>([\s\S]*?)<\/w:tr>/g)].map(r =>
-    [...r[1].matchAll(/<w:tc(?:\s[^>]*)?>([\s\S]*?)<\/w:tc>/g)].map(c => paragraphs(c[1]))
+    [...r[1].matchAll(/<w:tc(?:\s[^>]*)?>([\s\S]*?)<\/w:tc>/g)].map(c => paragraphs(c[1], preserveSpaces))
   )
 }
 
