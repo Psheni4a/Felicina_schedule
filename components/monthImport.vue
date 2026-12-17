@@ -2,6 +2,7 @@
 import { computed, ref } from 'vue'
 import { readDocxXml } from '../src/planParser.js'
 import { parseDateLabel, parseMonth } from '../src/monthParser.js'
+import { openProject, saveProject } from '../src/monthProject.js'
 
 const emit = defineEmits(['close', 'preview'])
 const plan = ref(null)
@@ -18,14 +19,24 @@ async function load(input) {
   busy.value = true
   error.value = ''
   try {
-    const next = parseMonth(await readDocxXml(await file.arrayBuffer()))
-    plan.value = { ...next, name: file.name }
+    plan.value = /\.json$/i.test(file.name)
+      ? openProject(await file.text())
+      : { ...parseMonth(await readDocxXml(await file.arrayBuffer())), name: file.name }
   } catch (e) {
     error.value = 'Не удалось загрузить документ. ' + e.message
   } finally {
     busy.value = false
     input.value = ''
   }
+}
+function download() {
+  const { year, month } = plan.value.period
+  const blob = new Blob([saveProject(plan.value)], { type: 'application/json;charset=utf-8' })
+  const link = document.createElement('a')
+  link.href = URL.createObjectURL(blob)
+  link.download = `afisha-${year}-${String(month + 1).padStart(2, '0')}.json`
+  link.click()
+  setTimeout(() => URL.revokeObjectURL(link.href), 30000)
 }
 function preview() {
   emit('preview', rows.value.map(({ event, date }) => ({
@@ -39,11 +50,12 @@ function preview() {
   <section class="editor" role="dialog" aria-label="План месяца">
     <header>
       <strong>План месяца</strong>
-      <label>Загрузить .docx<input type="file" accept=".docx" :disabled="busy" @change="load($event.target)" /></label>
+      <label>Открыть .docx или .json<input type="file" accept=".docx,.json" :disabled="busy" @change="load($event.target)" /></label>
+      <button :disabled="busy || !plan" @click="download">Скачать проект</button>
       <button :disabled="busy || !rows.length" @click="preview">Предпросмотр</button>
       <button class="close" @click="emit('close')">Закрыть</button>
     </header>
-    <p>План хранится только до обновления страницы или загрузки другого файла. Для переноса строки используйте @.</p>
+    <p>Чтобы продолжить позже, скачайте проект и откройте его здесь в формате .json. Перед обновлением страницы или сменой файла сохраните правки. Для переноса строки используйте @.</p>
     <p v-if="busy">Чтение документа…</p>
     <p v-if="error" class="warning" role="alert">{{ error }}</p>
     <template v-if="plan">

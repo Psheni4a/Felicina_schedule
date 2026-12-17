@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { parseDateLabel, parseMonth } from '../src/monthParser.js'
+import { openProject, saveProject } from '../src/monthProject.js'
 
 const row = (...cells) => '<w:tr>' + cells.map(c => '<w:tc>' + [c].flat().map(
   p => '<w:p><w:r><w:t>' + p + '</w:t></w:r></w:p>'
@@ -8,6 +9,25 @@ const row = (...cells) => '<w:tr>' + cells.map(c => '<w:tc>' + [c].flat().map(
 const plan = (...entries) => parseMonth(row('', 'Январь 2027 год') + entries.map(
   ([date, time, text = ['«Игра»', 'Описание.'], age = '6+']) => row(date, time, text, age)
 ).join(''))
+
+test('Проект сохраняет удаление, правки полей и исходные строки без повторной группировки', () => {
+  const project = plan(['2 января', '10:00'], ['3 декабря', '12:00', ['Игра»', 'Описание.']])
+  project.name = 'Январь.docx'
+  project.events.shift()
+  Object.assign(project.events[0], {
+    title: 'Новое@название', subtitle: 'Текст', date: '3 января', time: '14:00', age: '12+'
+  })
+  assert.deepEqual(openProject(saveProject(project)), project)
+})
+
+test('Повреждённые, посторонние и несовместимые проекты отклоняются', () => {
+  const project = { ...plan(['2 января', '10:00']), name: 'План.docx' }
+  assert.throws(() => openProject('{'))
+  assert.throws(() => openProject('{}'))
+  assert.throws(() => openProject(saveProject(project).replace('"version": 1', '"version": 2')))
+  project.events[0].changes.subtitle.reasons = null
+  assert.throws(() => openProject(saveProject(project)))
+})
 
 test('Сеансы объединяются до дат, порядок задаёт первое появление', () => {
   const { events } = plan(['2 января', '13:00'], ['3 января', '12:00'], ['2 января', '11:00'],
