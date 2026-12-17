@@ -1,8 +1,24 @@
 <template>
   <li :style="{ backgroundColor: rowColor }">
-    <p>{{ getDow(event.dateISO) }}</p>
-    <p>{{ formatDateShort(event.dateISO) }}<br />{{ event.time }}</p>
-    <div>
+    <div v-if="event.monthly" class="dates">
+      <template v-for="(day, i) in event.date.badges" :key="i">
+        <span v-if="i">–</span>
+        <span class="badge">{{ day }}</span>
+      </template>
+      <span class="when">
+        <template v-if="event.date.badges.length !== 2">{{ event.date.label }}<br></template>
+        {{ event.time }}
+      </span>
+    </div>
+    <template v-else>
+      <p>{{ getDow(event.dateISO) }}</p>
+      <p>{{ formatDateShort(event.dateISO) }}<br />{{ event.time }}</p>
+    </template>
+    <div v-if="event.monthly" class="monthly-text">
+      <p>{{ event.title.replaceAll('@', '\n') }}</p>
+      <p>{{ event.subtitle.replaceAll('@', '\n') }}</p>
+    </div>
+    <div v-else>
         <p v-html="formatText(event.title)"></p>
         <p v-html="formatText(event.subtitle)"></p>
     </div>
@@ -61,7 +77,7 @@ li > p {
   display: block;
   font-weight: bold;
 }
-li > p:nth-child(1) {
+li > p:nth-child(1), .badge {
   font-size: 1.2em;
   display: flex;
   align-items: center;
@@ -79,6 +95,16 @@ li > p:nth-child(1) {
   font-weight: 500;
   padding: 0.3em;
 }
+li > .dates {
+  flex: 0 0 13em;
+  display: flex;
+  gap: .3em;
+  align-items: flex-start;
+  font-weight: bold;
+  line-height: 1.35;
+}
+.dates .badge { margin-right: 0; }
+.monthly-text { white-space: pre-line; overflow-wrap: anywhere; }
 li > p:nth-child(2) {
   padding-right: 20px;
   min-width: 8.1em;

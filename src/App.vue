@@ -3,13 +3,15 @@
 import Event from '../components/event.vue'
 import Month from '../components/month.vue'
 import PlanImport from '../components/planImport.vue'
+import MonthImport from '../components/monthImport.vue'
 import html2canvas from 'html2canvas'
 
 export default {
   components: {
     Event,
     Month,
-    PlanImport
+    PlanImport,
+    MonthImport
   },
   data() {
     return {
@@ -17,6 +19,9 @@ export default {
       sheetRows: [],
       sheetEvents: [],
       showImport: false,
+      showMonth: false,
+      monthLabel: '',
+      crowded: false,
       previewing: false,
       fontSize: 23,
       fit: true,
@@ -74,13 +79,15 @@ export default {
         const data = this.parseCsv(csvText)
         this.sheetRows = data
 
-        this.events = data
+        const sheetEvents = data
           .filter(event => event.hidden !== '1')
           .map(event => ({
             ...event,
             title: event.title,
             subtitle: event.subtitle
           }))
+        this.sheetEvents = sheetEvents
+        if (!this.previewing) this.events = sheetEvents
       } catch (error) {
         console.error('Failed to load events:', error)
       }
@@ -146,6 +153,17 @@ export default {
       const row = index % this.rows
       return row % 2 === 0 ? 'white' : '#d9dada'
     },
+    previewMonth(rows, label) {
+      this.monthLabel = label
+      this.showMonth = false
+      this.previewWeek(rows)
+      this.$nextTick(this.checkFit)
+    },
+    checkFit() {
+      if (!this.monthLabel) return
+      this.crowded = [...this.$refs.poster.querySelectorAll('li')].some(item =>
+        item.scrollHeight > item.clientHeight + 1 || item.scrollWidth > item.clientWidth + 1)
+    },
     previewWeek(rows) {
       if (!this.previewing) this.sheetEvents = this.events
       this.events = rows.map(row => ({ ...row }))
@@ -155,11 +173,15 @@ export default {
     backToPlan() {
       this.events = this.sheetEvents
       this.previewing = false
-      this.showImport = true
+      this.showMonth = !!this.monthLabel
+      this.showImport = !this.showMonth
+      this.monthLabel = ''
+      this.crowded = false
     },
     updateFit() {
       const el = this.$refs.poster
       if (!el) return
+      this.checkFit()
       this.posterSize = { width: el.offsetWidth, height: el.offsetHeight }
       this.fitScale = this.fit ? Math.min(1, (document.documentElement.clientWidth - 16) / el.offsetWidth) : 1
     },
@@ -169,6 +191,7 @@ export default {
     },
     applyFontSize() {
       document.documentElement.style.fontSize = `${this.fontSize}px`
+      this.checkFit()
     },
     async takeScreenshot() {
       try {
@@ -202,7 +225,8 @@ export default {
         <div class="header_item">
           <div class="">
             <p class="h2">МУЗЕЙ ИМЕНИ<br />ФЕЛИЦЫНА</p>
-            <Month :events="events" />
+            <p v-if="monthLabel" class="h1">{{ monthLabel }}</p>
+            <Month v-else :events="events" />
           </div>
           <p class="h3">АФИША<br />МЕРОПРИЯТИЙ</p>
         </div>
@@ -237,7 +261,10 @@ export default {
       <button @click="takeScreenshot">Скриншот</button>
       <button @click="toggleFit">{{ fit ? 'Полный размер' : 'Вписать в окно' }}</button>
       <button v-if="previewing" @click="backToPlan">Назад к плану</button>
-      <button v-else @click="showImport = true">План недели</button>
+      <template v-else>
+        <button @click="showImport = true">План недели</button>
+        <button @click="showMonth = true">План месяца</button>
+      </template>
       <label class="font_control">
         <input
           type="number"
@@ -250,6 +277,8 @@ export default {
         <span>Шрифт</span>
       </label>
     </div>
+    <p v-if="crowded" class="crowded">Текст выходит за границы ячеек. Проверьте афишу перед снимком.</p>
+    <MonthImport v-show="showMonth" @close="showMonth = false" @preview="previewMonth" />
     <PlanImport
       v-show="showImport"
       :sheet-rows="sheetRows"
@@ -259,6 +288,15 @@ export default {
   </template>
 
 <style scoped>
+.crowded {
+  position: fixed;
+  right: 12px;
+  bottom: 12px;
+  padding: 12px;
+  color: #a2282b;
+  background: #fff5df;
+  font: bold 15px/1.4 Arial, sans-serif;
+}
 .control_panel {
   position: fixed;
   top: 20px;
